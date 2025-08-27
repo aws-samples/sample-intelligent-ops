@@ -1,0 +1,49 @@
+{
+  "name": "i-respond",
+  "version": "0.1.0",
+  "bin": {
+    "i-respond": "bin/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w",
+    "test": "jest",
+    "cdk": "cdk",
+    "start": "node backend/dist/server.js",
+    "dev": "ts-node backend/src/server.ts"
+  },
+  "devDependencies": {
+    "@aws-sdk/client-bedrock-agent": "^3.863.0",
+    "@aws-sdk/client-bedrock-agent-runtime": "^3.863.0",
+    "@aws-sdk/client-bedrock-runtime": "^3.863.0",
+    "@aws-sdk/client-s3": "^3.863.0",
+    "@aws-sdk/client-ssm": "^3.863.0",
+    "@aws-sdk/client-sts": "^3.863.0",
+    "@aws-sdk/credential-providers": "^3.863.0",
+    "@smithy/node-http-handler": "^4.1.1",
+    "@smithy/types": "^4.3.2",
+    "@types/aws-lambda": "^8.10.152",
+    "@types/express": "^5.0.3",
+    "@types/jest": "^30.0.0",
+    "@types/node": "24.2.0",
+    "@types/uuid": "^10.0.0",
+    "aws-cdk": "2.1024.0",
+    "axios": "^1.11.0",
+    "dotenv": "^17.2.1",
+    "express": "^5.1.0",
+    "jest": "^30.0.5",
+    "rxjs": "^7.8.2",
+    "socket.io": "^4.8.1",
+    "ts-jest": "^29.4.1",
+    "ts-node": "^10.9.2",
+    "typescript": "~5.9.2",
+    "uuid": "^11.1.0"
+  },
+  "dependencies": {
+    "@aws-sdk/client-ec2": "^3.863.0",
+    "aws-cdk-lib": "2.210.0",
+    "aws-sdk": "^2.1692.0",
+    "constructs": "^10.4.2",
+    "source-map-support": "^0.5.21"
+  }
+}

@@ -1,0 +1,23 @@
+SAMPLE QUESTION FLOW:
+
+hi there, who are you
+
+Some users just reported problems using my application can you check if there is anything wrong
+
+the name of the application is called my super workload
+
+My bad, actually the name is my production workload
+
+when did the issue occur
+
+what does it mean the function is throttled
+
+okay, what's your recommendation
+
+okay, let's go increase that lambda concurrency limit
+
+can you help me with another request
+
+can you also check if there's anything wrong with my test workload?
+
+okay, thank you, bye for now

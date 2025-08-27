@@ -1,0 +1,538 @@
+Resources:
+  CwIntegrationTopic129CE1AA:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: cwIntegrationTopic
+  CwIntegrationTopicPolicyB1759431:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      PolicyDocument:
+        Statement:
+          - Action: sns:Publish
+            Effect: Allow
+            Principal:
+              Service:
+                - aiops.amazonaws.com
+                - cloudwatch.amazonaws.com
+            Resource:
+              Ref: CwIntegrationTopic129CE1AA
+            Sid: "0"
+        Version: "2012-10-17"
+      Topics:
+        - Ref: CwIntegrationTopic129CE1AA
+  SnsMessagesBucketC73B5E26:
+    Type: AWS::S3::Bucket
+    UpdateReplacePolicy: Delete
+    DeletionPolicy: Delete
+  ParseMessageFunctionServiceRole3F25878A:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Statement:
+          - Action: sts:AssumeRole
+            Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+        Version: "2012-10-17"
+      ManagedPolicyArns:
+        - Fn::Join:
+            - ""
+            - - "arn:"
+              - Ref: AWS::Partition
+              - :iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+  ParseMessageFunctionServiceRoleDefaultPolicy9C054CCC:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyDocument:
+        Statement:
+          - Action:
+              - s3:Abort*
+              - s3:DeleteObject*
+              - s3:GetBucket*
+              - s3:GetObject*
+              - s3:List*
+              - s3:PutObject
+              - s3:PutObjectLegalHold
+              - s3:PutObjectRetention
+              - s3:PutObjectTagging
+              - s3:PutObjectVersionTagging
+            Effect: Allow
+            Resource:
+              - Fn::GetAtt:
+                  - SnsMessagesBucketC73B5E26
+                  - Arn
+              - Fn::Join:
+                  - ""
+                  - - Fn::GetAtt:
+                        - SnsMessagesBucketC73B5E26
+                        - Arn
+                    - /*
+        Version: "2012-10-17"
+      PolicyName: ParseMessageFunctionServiceRoleDefaultPolicy9C054CCC
+      Roles:
+        - Ref: ParseMessageFunctionServiceRole3F25878A
+  ParseMessageFunction9BD9F4FC:
+    Type: AWS::Lambda::Function
+    Properties:
+      Code:
+        ZipFile: |-
+
+          const { S3Client, PutObjectCommand, GetObjectCommand } = require('@aws-sdk/client-s3');
+          const s3 = new S3Client();
+
+          exports.handler = async (event) => {
+            console.log('Incoming event:', JSON.stringify(event, null, 2));
+
+            for (const record of event.Records) {
+              const snsMessage = record.Sns;
+              const messageBody = JSON.parse(snsMessage.Message);
+
+              // Extract key elements based on message type
+              let extractedKeys = {
+                sortKey: messageBody.creationTime,
+                investigationGroupId: messageBody.investigationGroupId || 'unknown',
+                investigationId: messageBody.investigationId || 'unknown',
+                investigationName: messageBody.name || messageBody.investigationName || 'unknown',
+                type: messageBody.type,
+                source: messageBody.source || 'unknown'
+              };
+
+              if (messageBody.type === 'InvestigationEvent') {
+                console.log('Processing InvestigationEvent type message');
+                extractedKeys = extractInvestigationEventKeys(messageBody);
+
+                try {
+                  // Try to load from S3 bucket using investigation group ID as prefix and investigation name as filename
+                  const objectKey = `${extractedKeys.investigationGroupId}/${extractedKeys.investigationName}.json`;
+                  console.log(`Attempting to load existing data from S3: ${objectKey}`);
+
+                  let seriesData;
+                  try {
+                    // Try to get the object from S3
+                    const getObjectResponse = await s3.send(new GetObjectCommand({
+                      Bucket: process.env.BUCKET_NAME,
+                      Key: objectKey
+                    }));
+
+                    // Get the response body as text directly using the built-in transformToString method
+                    const bodyContents = await getObjectResponse.Body.transformToString();
+                    const existingData = JSON.parse(bodyContents);
+
+                    console.log('Found existing series data in S3');
+                    seriesData = existingData.series;
+                    // <placeholder>
+
+                  } catch (error) {
+                    // If the object doesn't exist or there's another error, create a new array
+                    console.log('Error loading from S3 or file does not exist, creating new array:', error);
+                    seriesData = [];
+                  }
+
+                  // Add the extracted keys to the series array
+                  seriesData.push(extractedKeys);
+
+                  // Resort the series array by sortKey
+                  seriesData.sort((a, b) => b.sortKey - a.sortKey); // Sort in descending order (newest first)
+
+                  // Create the object with the series array
+                  const seriesObject = { series: seriesData };
+
+                  // Save the updated object back to S3
+                  await s3.send(new PutObjectCommand({
+                    Bucket: process.env.BUCKET_NAME,
+                    Key: objectKey,
+                    Body: JSON.stringify(seriesObject, null, 2),
+                    ContentType: 'application/json'
+                  }));
+
+                  console.log('Successfully updated series data in S3');
+                } catch (error) {
+                  console.error('Error processing investigation event:', error);
+                }
+              } else if (messageBody.type === 'Investigation') {
+                console.log('Skipping Investigation type message');
+                // extractedKeys = extractInvestigationKeys(messageBody);
+              } else {
+                console.log(`Unknown message type: ${messageBody.type}`);
+              }
+            }
+          };
+
+          /**
+           * Extract key elements from InvestigationEvent type messages
+           * @param {Object} message - The parsed message body
+           * @returns {Object} Extracted key elements
+           */
+          function extractInvestigationEventKeys(message) {
+            const keys = {
+              sortKey: message.creationTime,
+              investigationGroupId: message.investigationGroupId,
+              investigationId: message.investigationId,
+              investigationName: message.investigationName,
+              eventTypeDetails: message.eventTypeDetails,
+              investigationCreationTime: new Date(message.investigationCreationTime).toISOString(),
+              lastModificationTime: new Date(message.lastModificationTime).toISOString(),
+            };
+
+            // Add optional fields if they exist
+            if (message.eventFilter) keys.eventFilter = message.eventFilter;
+            if (message.eventSummary) keys.eventSummary = message.eventSummary;
+            if (message.eventTypeDetails) keys.eventTypeDetails = message.eventTypeDetails;
+            if (message.investigationWindow) {
+              // Convert epoch time to ISO string format
+              keys.investigationWindow = {
+                startTime: new Date(message.investigationWindow.startTime).toISOString(),
+                endTime: new Date(message.investigationWindow.endTime).toISOString()
+              };
+            }
+
+            return keys;
+          }
+
+          /**
+           * Extract key elements from Investigation type messages
+           * @param {Object} message - The parsed message body
+           * @returns {Object} Extracted key elements
+           */
+          function extractInvestigationKeys(message) {
+            const keys = {
+              sortKey: message.creationTime,
+              investigationGroupId: message.investigationGroupId,
+              investigationId: message.investigationId,
+              investigationName: message.name, // Note: Investigation uses 'name' instead of 'investigationName'
+              previousStatus: message.previousStatus,
+              status: message.status,
+              creationTime: new Date(message.creationTime).toISOString(),
+              lastModificationTime: new Date(message.lastModificationTime).toISOString()
+            };
+
+            // Add window details if they exist
+            if (message.window) {
+              keys.window = {
+                startTime: new Date(message.window.startTime).toISOString(),
+                endTime: new Date(message.window.endTime).toISOString()
+              };
+            }
+
+            return keys;
+          }
+      Environment:
+        Variables:
+          BUCKET_NAME:
+            Ref: SnsMessagesBucketC73B5E26
+      Handler: index.handler
+      Role:
+        Fn::GetAtt:
+          - ParseMessageFunctionServiceRole3F25878A
+          - Arn
+      Runtime: nodejs20.x
+    DependsOn:
+      - ParseMessageFunctionServiceRoleDefaultPolicy9C054CCC
+      - ParseMessageFunctionServiceRole3F25878A
+  ParseMessageFunctionAllowInvokeFastBuildStackCwIntegrationTopicE3C6DDF8B35E6186:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName:
+        Fn::GetAtt:
+          - ParseMessageFunction9BD9F4FC
+          - Arn
+      Principal: sns.amazonaws.com
+      SourceArn:
+        Ref: CwIntegrationTopic129CE1AA
+  ParseMessageFunctionCwIntegrationTopicD21C7C65:
+    Type: AWS::SNS::Subscription
+    Properties:
+      Endpoint:
+        Fn::GetAtt:
+          - ParseMessageFunction9BD9F4FC
+          - Arn
+      Protocol: lambda
+      TopicArn:
+        Ref: CwIntegrationTopic129CE1AA
+  ParseMessageFunctionGroupB959D27E:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName:
+        Fn::Join:
+          - ""
+          - - /aws/lambda/
+            - Ref: ParseMessageFunction9BD9F4FC
+      RetentionInDays: 7
+    UpdateReplacePolicy: Delete
+    DeletionPolicy: Delete
+  MyTestFunctionServiceRole1183FD15:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Statement:
+          - Action: sts:AssumeRole
+            Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+        Version: "2012-10-17"
+      ManagedPolicyArns:
+        - Fn::Join:
+            - ""
+            - - "arn:"
+              - Ref: AWS::Partition
+              - :iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+  MyTestFunctionServiceRoleDefaultPolicy11BBEF1A:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyDocument:
+        Statement:
+          - Action:
+              - xray:PutTelemetryRecords
+              - xray:PutTraceSegments
+            Effect: Allow
+            Resource: "*"
+        Version: "2012-10-17"
+      PolicyName: MyTestFunctionServiceRoleDefaultPolicy11BBEF1A
+      Roles:
+        - Ref: MyTestFunctionServiceRole1183FD15
+  MyTestFunctionE5665775:
+    Type: AWS::Lambda::Function
+    Properties:
+      Code:
+        ZipFile: "
+
+          import json
+
+          import time
+
+
+          def handler(event, context):
+
+          \    print(json.dumps(event, indent=2))
+
+          \    time.sleep(10)
+
+          \    return {'statusCode': 200, 'body': 'OK'}
+
+          \      "
+      Handler: index.handler
+      MemorySize: 128
+      ReservedConcurrentExecutions: 1
+      Role:
+        Fn::GetAtt:
+          - MyTestFunctionServiceRole1183FD15
+          - Arn
+      Runtime: python3.11
+      Timeout: 20
+      TracingConfig:
+        Mode: Active
+    DependsOn:
+      - MyTestFunctionServiceRoleDefaultPolicy11BBEF1A
+      - MyTestFunctionServiceRole1183FD15
+  MyTestFunctionLogGroup562C1D4C:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName:
+        Fn::Join:
+          - ""
+          - - /aws/lambda/
+            - Ref: MyTestFunctionE5665775
+      RetentionInDays: 7
+    UpdateReplacePolicy: Delete
+    DeletionPolicy: Delete
+  LambdaConcurrencyUpdateRunbook:
+    Type: AWS::SSM::Document
+    Properties:
+      Content:
+        schemaVersion: "0.3"
+        description: Updates the reserved concurrency for the mytestfunction Lambda function
+        parameters:
+          ConcurrencyLimit:
+            type: Integer
+            description: The new concurrency limit to set
+            default: 5
+          FunctionName:
+            type: String
+            description: The name of the Lambda function
+            default:
+              Ref: MyTestFunctionE5665775
+        mainSteps:
+          - name: updateConcurrency
+            action: aws:executeAwsApi
+            inputs:
+              Service: Lambda
+              Api: PutFunctionConcurrency
+              FunctionName: "{{ FunctionName }}"
+              ReservedConcurrentExecutions: "{{ ConcurrencyLimit }}"
+      DocumentType: Automation
+      Name: UpdateLambdaConcurrency
+  LambdaConcurrencyRunbookRoleC8F3F6E9:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Statement:
+          - Action: sts:AssumeRole
+            Effect: Allow
+            Principal:
+              Service: ssm.amazonaws.com
+        Version: "2012-10-17"
+      Description: Role for SSM runbook to update Lambda concurrency
+  LambdaConcurrencyRunbookRoleDefaultPolicyB5176263:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyDocument:
+        Statement:
+          - Action: lambda:PutFunctionConcurrency
+            Effect: Allow
+            Resource:
+              Fn::GetAtt:
+                - MyTestFunctionE5665775
+                - Arn
+        Version: "2012-10-17"
+      PolicyName: LambdaConcurrencyRunbookRoleDefaultPolicyB5176263
+      Roles:
+        - Ref: LambdaConcurrencyRunbookRoleC8F3F6E9
+  MyTestApiC7D75039:
+    Type: AWS::ApiGateway::RestApi
+    Properties:
+      Name: MyTestApi
+  MyTestApiGETApiPermissionFastBuildStackMyTestApi230DE4D8GETBA3474DA:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName:
+        Fn::GetAtt:
+          - MyTestFunctionE5665775
+          - Arn
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Join:
+          - ""
+          - - "arn:aws:execute-api:us-east-1:543576786396:"
+            - Ref: MyTestApiC7D75039
+            - /*/GET/
+  MyTestApiGETApiPermissionTestFastBuildStackMyTestApi230DE4D8GET88246CC3:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName:
+        Fn::GetAtt:
+          - MyTestFunctionE5665775
+          - Arn
+      Principal: apigateway.amazonaws.com
+      SourceArn:
+        Fn::Join:
+          - ""
+          - - "arn:aws:execute-api:us-east-1:543576786396:"
+            - Ref: MyTestApiC7D75039
+            - /test-invoke-stage/GET/
+  MyTestApiGETF23290BB:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      AuthorizationType: NONE
+      HttpMethod: GET
+      Integration:
+        IntegrationHttpMethod: POST
+        Type: AWS_PROXY
+        Uri:
+          Fn::Join:
+            - ""
+            - - arn:aws:apigateway:us-east-1:lambda:path/2015-03-31/functions/
+              - Fn::GetAtt:
+                  - MyTestFunctionE5665775
+                  - Arn
+              - /invocations
+      ResourceId:
+        Fn::GetAtt:
+          - MyTestApiC7D75039
+          - RootResourceId
+      RestApiId:
+        Ref: MyTestApiC7D75039
+  Deployment37BBD5E4308e7bf8f977e81cdfb2dbb9af99dc61:
+    Type: AWS::ApiGateway::Deployment
+    Properties:
+      RestApiId:
+        Ref: MyTestApiC7D75039
+    DependsOn:
+      - MyTestApiGETF23290BB
+    Metadata:
+      aws:cdk:do-not-refactor: true
+  ApiGatewayLogGroupA9770429:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName:
+        Fn::Join:
+          - ""
+          - - API-Gateway-Execution-Logs_
+            - Ref: MyTestApiC7D75039
+            - /prod
+      RetentionInDays: 7
+    UpdateReplacePolicy: Delete
+    DeletionPolicy: Delete
+  Stage0E8C2AF5:
+    Type: AWS::ApiGateway::Stage
+    Properties:
+      AccessLogSetting:
+        DestinationArn:
+          Fn::GetAtt:
+            - ApiGatewayLogGroupA9770429
+            - Arn
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","user":"$context.identity.user","caller":"$context.identity.caller","requestTime":"$context.requestTime","httpMethod":"$context.httpMethod","resourcePath":"$context.resourcePath","status":"$context.status","protocol":"$context.protocol","responseLength":"$context.responseLength"}'
+      DeploymentId:
+        Ref: Deployment37BBD5E4308e7bf8f977e81cdfb2dbb9af99dc61
+      RestApiId:
+        Ref: MyTestApiC7D75039
+      StageName: prod
+      TracingEnabled: true
+  5XXErrorAlarm6F4059AD:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: API-Gateway-5XX-Errors
+      ComparisonOperator: GreaterThanThreshold
+      DatapointsToAlarm: 1
+      EvaluationPeriods: 1
+      Metrics:
+        - Expression: (m1/m2)*100
+          Id: expr_1
+          ReturnData: true
+        - Id: m1
+          MetricStat:
+            Metric:
+              Dimensions:
+                - Name: ApiName
+                  Value: MyTestApi
+                - Name: Stage
+                  Value: prod
+              MetricName: 5XXError
+              Namespace: AWS/ApiGateway
+            Period: 60
+            Stat: Sum
+          ReturnData: false
+        - Id: m2
+          MetricStat:
+            Metric:
+              Dimensions:
+                - Name: ApiName
+                  Value: MyTestApi
+                - Name: Stage
+                  Value: prod
+              MetricName: Count
+              Namespace: AWS/ApiGateway
+            Period: 60
+            Stat: Sum
+          ReturnData: false
+      Threshold: 10
+      TreatMissingData: notBreaching
+Outputs:
+  MessagesBucketName:
+    Description: S3 bucket name for storing investigation messages
+    Value:
+      Ref: SnsMessagesBucketC73B5E26
+  ConcurrencyRunbookName:
+    Description: SSM Runbook name for updating Lambda concurrency
+    Value: UpdateLambdaConcurrency
+  ApiUrl:
+    Description: API Gateway URL
+    Value:
+      Fn::Join:
+        - ""
+        - - https://
+          - Ref: MyTestApiC7D75039
+          - .execute-api.us-east-1.amazonaws.com/prod
+
