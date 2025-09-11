@@ -5,12 +5,7 @@ import {
   InvokeModelWithBidirectionalStreamInput,
 } from "@aws-sdk/client-bedrock-runtime";
 import {
-  ApplicationInsightsClient,
-  ListProblemsCommand,
-} from "@aws-sdk/client-application-insights";
-import {
-  EC2Client,
-  RebootInstancesCommand,
+  EC2Client
 } from "@aws-sdk/client-ec2";
 import {
   S3Client,
@@ -180,7 +175,6 @@ interface SessionData {
 
 export class NovaSonicBidirectionalStreamClient {
   private bedrockRuntimeClient: BedrockRuntimeClient;
-  private applicationInsightsClient: ApplicationInsightsClient;
   private ec2Client: EC2Client;
   private s3Client: S3Client;
   private ssmClient: SSMClient;
@@ -208,11 +202,6 @@ export class NovaSonicBidirectionalStreamClient {
       credentials: config.clientConfig.credentials,
       region: config.clientConfig.region || "us-east-1",
       requestHandler: http2Client
-    });
-
-    this.applicationInsightsClient = new ApplicationInsightsClient({
-      credentials: config.clientConfig.credentials,
-      region: config.clientConfig.region || "us-east-1"
     });
 
     this.ec2Client = new EC2Client({

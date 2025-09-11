@@ -1,23 +1,21 @@
-SAMPLE QUESTION FLOW:
+User: "Hi there, who are you?"
 
-hi there, who are you
+User: "Some users just reported problems using my application can you check if there is anything wrong?"
 
-Some users just reported problems using my application can you check if there is anything wrong
+User: "The name of the application is called my-super-workload."
 
-the name of the application is called my super workload
+User: "My bad, actually the name is my-production-workload."
 
-My bad, actually the name is my production workload
+User: "When did the issue occur?"
 
-when did the issue occur
+User: "What does it mean the function is throttled?"
 
-what does it mean the function is throttled
+User: "Okay, what's your recommendation?"
 
-okay, what's your recommendation
+User: "Okay, let's go increase that lambda concurrency limit."
 
-okay, let's go increase that lambda concurrency limit
+User: "Can you help me with another request?"
 
-can you help me with another request
+User: "Can you also check if there's anything wrong with my test workload?"
 
-can you also check if there's anything wrong with my test workload?
-
-okay, thank you, bye for now
+User: "Okay, thank you, bye for now."
