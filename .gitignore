@@ -8,7 +8,6 @@ cdk.out
 lambda/src/events
 **/*.bkup
 **/*.mmd
-prompt-templates/bkup
 *.drawio
 deployment
 docs
@@ -17,6 +16,5 @@ jest.*
 package-lock.json
 bin
 lambda
-lib
 backend/dist
 .DS_Store
